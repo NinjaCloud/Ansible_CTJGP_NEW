@@ -56,7 +56,11 @@ Install wget so that we can download playbooks from the training material reposi
 ```
 sudo yum install wget -y
 ```
+Create script file 
 
+```
+vi ansible_script.yaml
+```
 Download the script using wget
 ```
 - hosts: localhost
