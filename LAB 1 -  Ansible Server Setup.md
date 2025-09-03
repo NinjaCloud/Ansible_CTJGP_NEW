@@ -59,7 +59,81 @@ sudo yum install wget -y
 
 Download the script using wget
 ```
-wget https://devops-ansible-script-bk.s3.us-west-2.amazonaws.com/ansible_script.yaml
+- hosts: localhost
+  connection: local
+
+  tasks:
+    - name: Execute curl command to get token
+      shell: "curl -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600'"
+      register: TOKEN
+
+    - name: Get region of instance
+      shell: "curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' http://169.254.169.254/latest/meta-data/placement/region/"
+      register: region
+
+    - name: Get AMI ID of instance
+      shell: "curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' http://169.254.169.254/latest/meta-data/ami-id"
+      register: ami_id
+
+    - name: Get keypair of instance
+      shell: "curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' http://169.254.169.254/latest/meta-data/public-keys/| cut -c 3-100 "
+      register: kp
+
+    - name: Get Instance Type of instance
+      shell: "curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' http://169.254.169.254/latest/meta-data/instance-type"
+      register: instance_type
+
+
+    - name: Get subnet id of instance
+      shell: "curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' -v http://169.254.169.254/latest/meta-data/network/interfaces/macs/$(curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' -v http://169.254.169.254/latest/meta-data/network/interfaces/macs)/subnet-id"
+      register: subnet
+
+    - name: Get security group of instance
+      shell: "curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' -v http://169.254.169.254/latest/meta-data/network/interfaces/macs/$(curl -H 'X-aws-ec2-metadata-token:{{ TOKEN.stdout }}' -v http://169.254.169.254/latest/meta-data/network/interfaces/macs)/security-group-ids/"
+      register: secgrp
+
+
+    - name: Generate SSH keypair
+      openssh_keypair:
+        force: yes
+        path: /home/ec2-user/.ssh/id_rsa
+
+    - name: Get the public key
+      shell: cat /home/ec2-user/.ssh/id_rsa.pub
+      register: pubkey
+
+    - name: Create EC2 instance
+      ec2_instance:
+        key_name: "{{ kp.stdout }}"
+        security_group: "{{ secgrp.stdout }}"
+        instance_type: "{{ instance_type.stdout }}"
+        image_id: "{{ ami_id.stdout }}"         # "ami-0931978297f275f71"
+        wait: true
+        region: "{{ region.stdout }}"
+        tags:
+          Name: "{{ item }}"
+        vpc_subnet_id: "{{ subnet.stdout }}"
+        network:
+         assign_public_ip: yes
+        user_data: |
+           #!/bin/bash
+           echo "{{ pubkey.stdout }}" >> /home/ec2-user/.ssh/authorized_keys
+      register: ec2var
+      loop:
+          - managed-node1
+          - managed-nodes2
+
+    - name: Make ansible directory
+      file:
+        path: /etc/ansible
+        state: directory
+      become: yes
+
+    - debug:
+        msg: "{{ ec2var.results[0].instances[0].private_ip_address }}"
+
+    - debug:
+        msg: "{{ ec2var.results[1].instances[0].private_ip_address }}"
 ```
 
 Execute the script
